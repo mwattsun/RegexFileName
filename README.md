@@ -84,7 +84,7 @@ Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 dotnet build -c Release
 ```
 
-The `FolderProfile` publish profile builds a self-contained, trimmed, single-file `RegexFileName.exe` (about 13 MB, no .NET install needed to run it) into `D:\Tools\bin`. Change `PublishDir` in [`Properties/PublishProfiles/FolderProfile.pubxml`](Properties/PublishProfiles/FolderProfile.pubxml) to publish somewhere else, then run:
+The `FolderProfile` publish profile builds a self-contained, trimmed, single-file `RegexFileName.exe` (about 13 MB, no .NET install needed to run it) into `D:\Dev\bin`. Change `PublishDir` in [`Properties/PublishProfiles/FolderProfile.pubxml`](Properties/PublishProfiles/FolderProfile.pubxml) to publish somewhere else, then run:
 
 ```bat
 dotnet publish RegexFileName.csproj -p:PublishProfile=FolderProfile
