@@ -195,10 +195,12 @@ int Run(string[] args)
 // Returns how many failed.
 static int Execute(List<(string Src, string Dst)> renames)
 {
-    var pending = new List<(string Src, string Dst)>(renames);
+    // Src is where the entry is now: its original path, or a temporary one.
+    var pending = renames.Select(r => (r.Src, r.Dst, Original: r.Src)).ToList();
     int failed = 0;
 
-    bool TryMove(string src, string dst, string shownDst)
+    // Returns what went wrong, or null.
+    static string? TryMove(string src, string dst)
     {
         try
         {
@@ -206,14 +208,31 @@ static int Execute(List<(string Src, string Dst)> renames)
                 Directory.Move(src, dst);
             else
                 File.Move(src, dst);
-            return true;
+            return null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            Console.WriteLine($"FAILED: {Quote(Path.GetFileName(src))} -> {Quote(Path.GetFileName(shownDst))}: {e.Message}");
-            failed++;
-            return false;
+            return e.Message;
         }
+    }
+
+    void Fail((string Src, string Dst, string Original) r, string reason)
+    {
+        failed++;
+        string note = "";
+        if (r.Src != r.Original)
+        {
+            // Don't leave it under the temporary name. Its original name may be in use by now.
+            string dir = Path.GetDirectoryName(r.Original)!;
+            var inUse = new DirectoryInfo(dir).EnumerateFileSystemInfos()
+                .Select(e => e.Name)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            string back = Path.Combine(dir, UniqueName(Path.GetFileName(r.Original), File.Exists(r.Src), inUse));
+            string now = TryMove(r.Src, back) is null ? back : r.Src;
+            if (now != r.Original)
+                note = $" It is now named {Quote(Path.GetFileName(now))}.";
+        }
+        Console.WriteLine($"FAILED: {Quote(Path.GetFileName(r.Original))} -> {Quote(Path.GetFileName(r.Dst))}: {reason}{note}");
     }
 
     while (pending.Count > 0)
@@ -225,21 +244,33 @@ static int Execute(List<(string Src, string Dst)> renames)
         foreach (var r in ready)
         {
             pending.Remove(r);
-            TryMove(r.Src, r.Dst, r.Dst);
+            if (TryMove(r.Src, r.Dst) is string error)
+                Fail(r, error);
         }
-        if (ready.Count == 0)
+        if (ready.Count > 0)
+            continue;
+
+        // Every target is in use. One that no pending rename will free, e.g. because the
+        // file that has it could not be renamed, is never going to be available.
+        var toBeFreed = pending.Select(r => r.Src).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        int stuck = pending.FindIndex(r => !toBeFreed.Contains(r.Dst));
+        var next = pending[Math.Max(stuck, 0)];
+        pending.Remove(next);
+        if (stuck >= 0)
         {
-            // Every remaining target is held by another pending entry (a cycle):
-            // move one out of the way under a temporary name to break it.
-            var (src, dst) = pending[0];
-            pending.RemoveAt(0);
-            int n = 1;
-            string tmp;
-            while (Path.Exists(tmp = $"{src}.renaming{n}"))
-                n++;
-            if (TryMove(src, tmp, dst))
-                pending.Add((tmp, dst));
+            Fail(next, "The new name is still in use.");
+            continue;
         }
+
+        // The rest form cycles: move one out of the way under a temporary name to break it.
+        int n = 1;
+        string tmp;
+        while (Path.Exists(tmp = $"{next.Src}.renaming{n}"))
+            n++;
+        if (TryMove(next.Src, tmp) is string tmpError)
+            Fail(next, tmpError);
+        else
+            pending.Add((tmp, next.Dst, next.Original));
     }
     return failed;
 }
